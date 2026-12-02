@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -55,6 +56,23 @@ class BundleTest(unittest.TestCase):
             archive.writestr(f"{ROOT}/bin/wypas-client.exe", self.file)
         self.checksums.write_text(f"{sha256(self.archive)}  {self.archive.name}\n", encoding="utf-8")
         unpack("windows", TAG, self.archive, self.checksums, self.destination, ROOT)
+
+    @patch("bundle.subprocess.run")
+    @patch("bundle.subprocess.check_output")
+    def test_failed_framework_fetch_reports_only_access_probe_statuses(self, api, probe):
+        api.side_effect = subprocess.CalledProcessError(1, ["gh", "api"])
+        probe.side_effect = [
+            subprocess.CompletedProcess([], 0, "HTTP/2.0 200 OK\nX-Private: fixture\n"),
+            subprocess.CompletedProcess([], 1, "HTTP/2.0 404 Not Found\nX-Private: fixture\n"),
+        ]
+        with self.assertRaises(ValueError) as error:
+            fetch("windows", TAG, FILENAMES, self.inputs)
+        self.assertEqual(
+            str(error.exception),
+            "RELEASE_TOKEN could not read framework run 42 "
+            "(GET user HTTP 200, GET repos/codefatherllc/wypas-framework HTTP 404)",
+        )
+        self.assertEqual(probe.call_count, 2)
 
     @patch.dict(os.environ, {"PUBLISH": "true"})
     @patch("bundle.subprocess.run")

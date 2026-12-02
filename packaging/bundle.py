@@ -65,7 +65,18 @@ def fetch(platform, tag, filenames, destination):
     if not os.environ.get("GH_TOKEN"):
         raise ValueError("RELEASE_TOKEN is required to fetch a private framework run")
     endpoint = f"repos/{FRAMEWORK}/actions/runs/{run_id}"
-    run = json.loads(subprocess.check_output(["gh", "api", endpoint]))
+    try:
+        run = json.loads(subprocess.check_output(["gh", "api", endpoint]))
+    except subprocess.CalledProcessError as error:
+        # On the public runner, expose only status codes from these probes.
+        access = []
+        for path in ("user", f"repos/{FRAMEWORK}"):
+            result = subprocess.run(
+                ["gh", "api", "--include", "--silent", path], capture_output=True, text=True,
+            )
+            status = re.match(r"HTTP/[\d.]+ ([1-5]\d{2})\b", result.stdout)
+            access.append(f"GET {path} HTTP {status[1]}" if status else f"GET {path} unavailable")
+        raise ValueError(f"RELEASE_TOKEN could not read framework run {run_id} ({', '.join(access)})") from error
     if (run["path"], run["event"], run["conclusion"]) != (
         ".github/workflows/staging-desktop.yml", "workflow_dispatch", "success"
     ):
