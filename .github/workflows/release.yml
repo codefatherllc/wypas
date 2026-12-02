@@ -74,14 +74,25 @@ jobs:
           $iscc = Join-Path $env:RUNNER_TEMP 'Inno Setup 6.4.3\ISCC.exe'
           ./packaging/windows/package.ps1 -Tag $env:RELEASE_TAG -BundleDirectory input -Iscc $iscc
 
-      - name: Install and check shortcuts, startup, and uninstall
+      - name: Install and check shortcuts and startup
         id: smoke
         run: ./packaging/windows/smoke.ps1 -Installer output/wypas-setup.exe -Scratch (Join-Path $env:RUNNER_TEMP 'wypas-smoke')
+
+      - name: Start with a 150-character non-ASCII LOCALAPPDATA path
+        id: long_profile
+        continue-on-error: ${{ inputs.tag == 'v0.4.0' }}
+        run: ./packaging/windows/smoke.ps1 -Phase long-profile -Scratch (Join-Path $env:RUNNER_TEMP 'wypas-smoke')
+
+      - name: Uninstall and verify classic data
+        id: uninstall
+        run: ./packaging/windows/smoke.ps1 -Phase uninstall -Scratch (Join-Path $env:RUNNER_TEMP 'wypas-smoke')
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.package.outcome == 'success'
         with:
-          name: ${{ steps.smoke.outcome == 'success' && 'client-installers-windows' || 'unverified-client-installers-windows' }}
+          name: >-
+            ${{ steps.smoke.outcome == 'success' && steps.long_profile.conclusion == 'success' &&
+                steps.uninstall.outcome == 'success' && 'client-installers-windows' || 'unverified-client-installers-windows' }}
           path: |
             output/wypas-setup.exe
             output/wypas-client-windows-x86_64.zip

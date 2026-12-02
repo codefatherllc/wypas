@@ -49,11 +49,18 @@ def wait_for_start(process, log_path):
         time.sleep(1)
 
 
-def smoke(platform, target, scratch):
+def smoke(platform, target, scratch, windows_long_profile=False):
     scratch.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     # The Windows client stages deep appearance paths under LOCALAPPDATA.
     profile = scratch / ("p" if platform == "windows" else "profile")
+    if windows_long_profile:
+        prefix = "Łódź-"
+        padding = 150 - len(str(scratch / prefix))
+        if padding < 0:
+            raise ValueError("Scratch directory is too long to construct a 150-character LOCALAPPDATA")
+        profile = scratch / (prefix + "x" * padding)
+        print(f"Testing {len(str(profile))}-character LOCALAPPDATA with non-ASCII letters", flush=True)
     profile.mkdir()
     cwd = scratch
     command = [str(target)]
@@ -91,6 +98,14 @@ def smoke(platform, target, scratch):
         )
         try:
             wait_for_start(process, log_path)
+            if windows_long_profile:
+                loaded = [line.replace("\\", "/").casefold()
+                          for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                          if line.startswith("Loaded modern appearances from ")]
+                expected = profile.as_posix().casefold() + "/"
+                if not any(expected in line for line in loaded):
+                    raise RuntimeError("The client did not report loading appearances from the long profile")
+                print("Verified appearance loading from the long profile")
         except RuntimeError:
             print(log_path.read_text(encoding="utf-8", errors="replace")[-12000:], file=sys.stderr)
             raise
@@ -109,8 +124,12 @@ def main():
     parser.add_argument("platform", choices=("windows", "macos", "linux"))
     parser.add_argument("target", type=Path)
     parser.add_argument("scratch", type=Path)
+    parser.add_argument("--windows-long-profile", action="store_true")
     args = parser.parse_args()
-    smoke(args.platform, args.target.resolve(strict=True), args.scratch.resolve())
+    if args.windows_long_profile and args.platform != "windows":
+        parser.error("--windows-long-profile requires the Windows check")
+    smoke(args.platform, args.target.resolve(strict=True), args.scratch.resolve(),
+          args.windows_long_profile)
 
 
 if __name__ == "__main__":
