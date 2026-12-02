@@ -52,7 +52,8 @@ def wait_for_start(process, log_path):
 def smoke(platform, target, scratch):
     scratch.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    profile = scratch / "profile"
+    # The Windows client stages deep appearance paths under LOCALAPPDATA.
+    profile = scratch / ("p" if platform == "windows" else "profile")
     profile.mkdir()
     cwd = scratch
     command = [str(target)]
@@ -63,14 +64,17 @@ def smoke(platform, target, scratch):
             executable = plistlib.load(stream)["CFBundleExecutable"]
         command = [str(contents / "MacOS" / executable)]
         env["CFFIXED_USER_HOME"] = str(profile)
+        if software_opengl := env.get("WYPAS_SMOKE_OPENGL"):
+            env["DYLD_INSERT_LIBRARIES"] = software_opengl
+            env["BASH_ENV"] = env.pop("WYPAS_SMOKE_BASH_ENV")
     if platform == "windows":
         # Preserve the arguments exactly as recorded in the installed .lnk.
         command = f'"{target}" {env.pop("WYPAS_SHORTCUT_ARGS")}'
         cwd = Path(env.pop("WYPAS_SHORTCUT_CWD"))
-        for key in ("APPDATA", "LOCALAPPDATA"):
-            directory = profile / key
-            directory.mkdir()
-            env[key] = str(directory)
+        roaming = profile / "roaming"
+        roaming.mkdir()
+        env["APPDATA"] = str(roaming)
+        env["LOCALAPPDATA"] = str(profile)
     else:
         env["HOME"] = str(profile)
         env["XDG_CACHE_HOME"] = str(profile / ".cache")
@@ -89,11 +93,12 @@ def smoke(platform, target, scratch):
             print(log_path.read_text(encoding="utf-8", errors="replace")[-12000:], file=sys.stderr)
             raise
         finally:
-            if platform == "windows":
-                process.kill()
-            else:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
+            if process.poll() is None:
+                if platform == "linux":
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
             process.wait()
 
 
