@@ -18,6 +18,7 @@ $classicExe = Join-Path $roaming 'Wypas\wypas.exe'
 $classicState = Join-Path $local 'Wypas'
 $marker = Join-Path $classicState 'cr-coexistence-test.txt'
 $classicHashFile = Join-Path $scratchDir 'classic.sha256'
+$installed = Join-Path $local 'Programs\Wypas Client'
 if ($Phase -eq 'install') {
     $installerPath = (Resolve-Path -LiteralPath $Installer).Path
     # Exercise coexistence with a real classic install and an example of its player data.
@@ -28,9 +29,19 @@ if ($Phase -eq 'install') {
     New-Item -ItemType Directory -Force -Path $classicState | Out-Null
     Set-Content -LiteralPath $marker -Value 'classic player data' -NoNewline
     Invoke-SilentSetup $installerPath '' (Join-Path $scratchDir 'install.log')
+
+    $obsoleteFiles = @(
+        (Join-Path $installed 'bin\obsolete-release-file.test')
+        (Join-Path $installed 'runtime\obsolete-release-file.test')
+    )
+    foreach ($path in $obsoleteFiles) { Set-Content -LiteralPath $path -Value 'obsolete' }
+    Invoke-SilentSetup $installerPath '' (Join-Path $scratchDir 'reinstall.log')
+    foreach ($path in $obsoleteFiles) {
+        if (Test-Path -LiteralPath $path) { throw "Reinstall left $path behind" }
+    }
+    Write-Output 'Reinstall removed stale program and runtime files.'
 }
 
-$installed = Join-Path $local 'Programs\Wypas Client'
 $client = Join-Path $installed 'bin\wypas-client.exe'
 $settings = Get-ClientLaunchSettings $installed
 $links = @(

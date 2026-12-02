@@ -18,6 +18,10 @@ SetupIconFile=..\wypas.ico
 UninstallDisplayIcon={app}\bin\wypas-client.exe
 PrivilegesRequired=lowest
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\bin"
+Type: filesandordirs; Name: "{app}\runtime"
+
 [Files]
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

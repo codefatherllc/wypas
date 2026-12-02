@@ -20,7 +20,7 @@ on:
         description: Override the framework run ID for Linux
         type: string
       source_url:
-        description: HTTPS bundle base URL for a rehearsal
+        description: HTTPS bundle base URL on wypas.eu for a rehearsal
         type: string
       publish:
         description: Publish a GitHub Release after all three installer checks pass
@@ -80,7 +80,7 @@ jobs:
 
       - name: Start with a 150-character non-ASCII LOCALAPPDATA path
         id: long_profile
-        continue-on-error: ${{ inputs.tag == 'v0.4.0' }}
+        continue-on-error: ${{ inputs.tag == 'v0.4.0' && !inputs.publish }}
         run: ./packaging/windows/smoke.ps1 -Phase long-profile -Scratch (Join-Path $env:RUNNER_TEMP 'wypas-smoke')
 
       - name: Uninstall and verify classic data
@@ -91,7 +91,7 @@ jobs:
         if: always() && steps.package.outcome == 'success'
         with:
           name: >-
-            ${{ steps.smoke.outcome == 'success' && steps.long_profile.conclusion == 'success' &&
+            ${{ steps.smoke.outcome == 'success' && steps.long_profile.outcome == 'success' &&
                 steps.uninstall.outcome == 'success' && 'client-installers-windows' || 'unverified-client-installers-windows' }}
           path: |
             output/wypas-setup.exe
@@ -198,8 +198,8 @@ jobs:
           pattern: client-installers-*
           path: artifacts
 
-      - name: Check approved release asset names
-        run: python3 -B -m unittest discover -s packaging -p test_release.py
+      - name: Test bundle and release checks
+        run: python3 -B -m unittest discover -s packaging
 
       - name: Publish verified client release
         env:

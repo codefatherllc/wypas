@@ -12,7 +12,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 import zipfile
 
 
@@ -23,6 +23,9 @@ PLATFORMS = {
 }
 FRAMEWORK = "codefatherllc/wypas-framework"
 PRODUCTION = "https://wypas.eu"
+APPEARANCE_ORIGIN = f"{PRODUCTION}/appearances/v1"
+APPEARANCE_CATALOG = f"{PRODUCTION}/creator/api/appearance-catalog"
+FRAMEWORK_COMMIT = "framework-commit"
 TAG = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 
 
@@ -34,24 +37,27 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def fetch(platform, filenames, destination):
+def fetch(platform, tag, filenames, destination):
     override = os.environ.get("PLATFORM_RUN", "")
     source_url = os.environ.get("SOURCE_URL", "")
     run_id = override or os.environ.get("FRAMEWORK_RUN", "")
-    destination.mkdir(parents=True, exist_ok=True)
-    if source_url and os.environ.get("PUBLISH") == "true":
-        raise ValueError("Publishing requires private framework artifacts")
-    if source_url and not override:
+    publishing = os.environ.get("PUBLISH") == "true"
+    if source_url:
+        if publishing:
+            raise ValueError("Publishing requires private framework artifacts")
         url = urlsplit(source_url)
-        if url.scheme != "https" or not url.hostname or url.username is not None or url.query or url.fragment:
-            raise ValueError("source_url must be an HTTPS base URL")
+        if url.scheme != "https" or url.netloc.lower() != "wypas.eu" or url.query or url.fragment:
+            raise ValueError("source_url must be an HTTPS base URL on wypas.eu without a port")
+    if source_url and not override:
+        destination.mkdir(parents=True, exist_ok=True)
         for filename in filenames:
             subprocess.run(
                 ["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "2",
-                 "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "20", "--output",
+                 "--proto", "=https", "--max-redirs", "0", "--connect-timeout", "20", "--output",
                  str(destination / filename), f"{source_url.rstrip('/')}/{filename}"],
                 check=True,
             )
+        (destination / FRAMEWORK_COMMIT).unlink(missing_ok=True)
         return
 
     if not re.fullmatch(r"[1-9][0-9]*", run_id):
@@ -64,6 +70,17 @@ def fetch(platform, filenames, destination):
         ".github/workflows/staging-desktop.yml", "workflow_dispatch", "success"
     ):
         raise ValueError("Expected a successful staging-desktop.yml dispatch")
+    revision = run["head_sha"]
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise ValueError(f"Framework run {run_id} has an invalid head commit")
+    if publishing:
+        # A fully qualified tag resolves to its commit, including for annotated tags.
+        ref = quote(f"refs/tags/{tag}", safe="")
+        tag_commit = subprocess.check_output(
+            ["gh", "api", f"repos/{FRAMEWORK}/commits/{ref}", "--jq", ".sha"], text=True
+        ).strip()
+        if revision != tag_commit:
+            raise ValueError(f"Framework run {run_id} at {revision} does not match tag {tag} at {tag_commit}")
 
     # A rerun of one job can leave the other platforms' newest artifacts on an earlier attempt.
     names = subprocess.check_output(
@@ -82,8 +99,10 @@ def fetch(platform, filenames, destination):
              "--name", f"{prefix}{max(attempts)}", "--dir", download],
             check=True,
         )
+        destination.mkdir(parents=True, exist_ok=True)
         for filename in filenames:
             shutil.copyfile(Path(download) / filename, destination / filename)
+        (destination / FRAMEWORK_COMMIT).write_text(revision + "\n", encoding="utf-8")
 
 
 def check_member(name, root):
@@ -124,14 +143,36 @@ def unpack(platform, tag, archive, checksums, destination, root):
             # Use Apple's extractor to preserve the app's executable modes and bundle metadata.
             subprocess.run(["ditto", "-x", "-k", str(archive), str(destination)], check=True)
 
-    manifest = json.loads((destination / root / "bundle-manifest.json").read_text(encoding="utf-8"))
+    bundle = destination / root
+    manifest_path = bundle / "bundle-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     environment = manifest["environment"]
     if (manifest["product"], manifest["releaseVersion"], manifest["platform"], manifest["architecture"],
         environment["siteOrigin"], environment["identitySuffix"]) != (
         "client", tag, platform, PLATFORMS[platform][0], PRODUCTION, "prod"
     ):
         raise ValueError("Bundle manifest does not describe the requested production client")
-    print(f"Verified {archive.name} and its production manifest")
+    appearance = manifest["appearanceContent"]
+    if (appearance["contentOrigin"], appearance["catalog"]) != (APPEARANCE_ORIGIN, APPEARANCE_CATALOG):
+        raise ValueError("Bundle manifest does not declare the production appearance endpoints")
+
+    commit_file = archive.with_name(FRAMEWORK_COMMIT)
+    if commit_file.exists():
+        revision = commit_file.read_text(encoding="utf-8").strip()
+        if not re.fullmatch(r"[a-f0-9]{40}", revision) or manifest["components"]["wypas-framework"] != revision:
+            raise ValueError("Bundle framework commit does not match framework-commit")
+    elif os.environ.get("PUBLISH") == "true":
+        raise ValueError("Publishing requires a framework-commit file")
+
+    files = {path.relative_to(bundle).as_posix(): path for path in bundle.rglob("*")
+             if path != manifest_path and path.is_file()}
+    expected_files = manifest["files"]
+    if not isinstance(expected_files, dict) or expected_files.keys() != files.keys():
+        raise ValueError("Bundle manifest file list does not match the extracted files")
+    for name, path in files.items():
+        if sha256(path) != expected_files[name]:
+            raise ValueError(f"Bundle manifest SHA-256 mismatch for {name}")
+    print(f"Verified {archive.name} and {len(files)} files against its production manifest")
 
 
 def main():
@@ -154,7 +195,7 @@ def main():
     filenames = (root + extension, "SHA256SUMS-" + platform_arch)
     try:
         if args.command == "fetch":
-            fetch(args.platform, filenames, args.directory)
+            fetch(args.platform, args.tag, filenames, args.directory)
         else:
             unpack(args.platform, args.tag, *(args.directory / name for name in filenames),
                    args.destination, root)

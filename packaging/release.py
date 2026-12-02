@@ -64,10 +64,16 @@ def publish(artifacts, output):
     prerelease = os.environ["PRERELEASE"]
     if prerelease not in ("true", "false"):
         raise ValueError("Invalid prerelease flag")
+    if "-" in tag and prerelease != "true":
+        raise ValueError("A tag with a prerelease suffix requires prerelease=true")
+
     endpoint = f"repos/{repository}/releases"
-    existing_tags = gh("api", "--paginate", endpoint, "--jq", ".[].tag_name").splitlines()
-    if tag in existing_tags:
+    existing_releases = gh("api", "--paginate", endpoint, "--jq", ".[].tag_name").splitlines()
+    if tag in existing_releases:
         raise ValueError(f"A release already exists for {tag}")
+    matching_refs = gh("api", f"repos/{repository}/git/matching-refs/tags/{tag}", "--jq", ".[].ref").splitlines()
+    if f"refs/tags/{tag}" in matching_refs:
+        raise ValueError(f"A Git tag already exists for {tag}")
 
     draft_id = gh("api", "--method", "POST", endpoint, "-f", f"tag_name={tag}",
                   "-f", f"target_commitish={os.environ['GITHUB_SHA']}",
