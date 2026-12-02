@@ -12,7 +12,7 @@ import sys
 import time
 
 
-def startup_messages(log, require_login):
+def startup_messages(log, require_runtime_init):
     mounted = re.search(r"^Mounted (?:explicit asset root|bundle runtime) at .*", log, re.MULTILINE)
     download = re.search(r"^Downloading active appearance release (\S+)", log, re.MULTILINE)
     if not (mounted and download):
@@ -26,15 +26,15 @@ def startup_messages(log, require_login):
         return None
 
     messages = [mounted, download, activated, using]
-    if require_login:
-        login = re.search(r"^Login screen ready$", log, re.MULTILINE)
-        if login is None or login.start() <= using.start():
+    if require_runtime_init:
+        initialized = re.search(r"^Runtime init finished$", log, re.MULTILINE)
+        if initialized is None or initialized.start() <= using.start():
             return None
-        messages.append(login)
+        messages.append(initialized)
     return [message[0] for message in messages]
 
 
-def wait_for_start(process, log_path, require_login):
+def wait_for_start(process, log_path, require_runtime_init):
     deadline = time.monotonic() + 300
     stable_at = None
     while True:
@@ -50,7 +50,7 @@ def wait_for_start(process, log_path, require_login):
                 return
         elif now >= deadline:
             raise RuntimeError("Client startup did not complete within five minutes")
-        elif messages := startup_messages(log, require_login):
+        elif messages := startup_messages(log, require_runtime_init):
             print("\n".join(messages), flush=True)
             stable_at = now + 20
         time.sleep(1)
@@ -104,7 +104,7 @@ def smoke(platform, target, scratch, windows_long_profile=False):
             stdout=log, stderr=subprocess.STDOUT, start_new_session=platform != "windows",
         )
         try:
-            wait_for_start(process, log_path, require_login=env.get("RELEASE_TAG") != "v0.4.0")
+            wait_for_start(process, log_path, require_runtime_init=env.get("RELEASE_TAG") != "v0.4.0")
             if windows_long_profile:
                 loaded = [line.replace("\\", "/").casefold()
                           for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines()
