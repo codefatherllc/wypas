@@ -6,11 +6,11 @@ install the desktop client. [Play Wypas](https://wypas.eu/)
 
 ## Desktop downloads
 
-The first release of the new desktop client makes these installers available through the latest release links.
+These links always fetch the newest release on the [Releases](https://github.com/codefatherllc/wypas/releases) page. Releases v0.3.22 and older are the retired classic client, which cannot enter the game: while the newest release is v0.3.22, the new desktop client is not published yet, so play in the browser at [wypas.eu](https://wypas.eu/). The steps below are for the new client.
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| Windows | [Windows installer](https://github.com/codefatherllc/wypas/releases/latest/download/wypas-setup.exe) | 64-bit Windows 10 or 11, OpenGL 2.1 or later |
+| Windows | [Windows installer](https://github.com/codefatherllc/wypas/releases/latest/download/wypas-setup.exe) | 64-bit Windows, OpenGL 2.1 or later |
 | macOS | [macOS disk image](https://github.com/codefatherllc/wypas/releases/latest/download/wypas-setup.dmg) | Apple silicon, macOS 13.3 or later |
 | Linux | [Linux AppImage](https://github.com/codefatherllc/wypas/releases/latest/download/wypas.AppImage) | x86-64 Ubuntu 22.04 or newer or equivalent (glibc 2.35 or later), X11 or XWayland, OpenGL 2.1 or later |
 
@@ -20,7 +20,7 @@ On first launch, the client downloads the appearance data for the game. Keep the
 2. **macOS.** Open the disk image, drag **Wypas Client** to **Applications**, eject the image, and open the installed app. The app is ad-hoc signed and lacks Apple notarization. If Gatekeeper blocks it, verify the download, then use **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple Gatekeeper help](https://support.apple.com/en-us/102445)
 3. **Linux.** In the download directory, run `chmod +x wypas.AppImage`, then `./wypas.AppImage`. The AppImage embeds the FUSE library. Mounting needs a setuid-root `fusermount3` or `fusermount` on your PATH, provided by the `fuse3` or `fuse` package. If mounting is unavailable, run `./wypas.AppImage --appimage-extract-and-run`. [AppImage runtime documentation](https://github.com/AppImage/type2-runtime/blob/20251108/README.md)
 
-The classic client (v0.3.22 and older) has been retired. It displays a retirement notice and cannot enter the game. The Windows installer places **Wypas Client** beside any classic installation and leaves its player data in place. Uninstalling Wypas Client keeps settings and the appearance cache in `%LOCALAPPDATA%\Wypas-prod`.
+The classic client (v0.3.22 and older) has been retired. It displays a retirement notice and cannot enter the game. The new client's Windows installer places **Wypas Client** beside any classic installation and leaves its player data in place. Uninstalling Wypas Client keeps settings and the appearance cache in `%LOCALAPPDATA%\Wypas-prod`.
 
 Each new client release also includes portable archives and `checksums.txt`. Extract the whole archive before starting the portable client. Use `launch.cmd` on Windows, **Wypas Client.app** on macOS, or `launch` on Linux.
 

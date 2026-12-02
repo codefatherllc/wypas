@@ -7,6 +7,7 @@ VersionInfoVersion={#NumericVersion}
 VersionInfoDescription=Wypas Client Installer
 VersionInfoCompany=The Codefather Sp. z o.o.
 DefaultDirName={localappdata}\Programs\Wypas Client
+DisableDirPage=yes
 DefaultGroupName=Wypas Client
 DisableProgramGroupPage=yes
 OutputBaseFilename=wypas-setup
