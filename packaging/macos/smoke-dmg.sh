@@ -11,8 +11,16 @@ if [[ ${3:-} == --software-opengl ]]; then
   export WYPAS_SMOKE_BASH_ENV="$scratch/renderer-env.sh"
   xcrun clang -dynamiclib -Wall -Wextra -Werror -DGL_SILENCE_DEPRECATION -framework AppKit \
     "$script_dir/software-opengl.m" -o "$WYPAS_SMOKE_OPENGL"
-  # The v0.4.0 launcher starts a system shell, which strips DYLD_* on entry.
-  printf '%s\n' 'export DYLD_INSERT_LIBRARIES="$WYPAS_SMOKE_OPENGL"' > "$WYPAS_SMOKE_BASH_ENV"
+  # The launcher uses system arm64e tools before it execs the arm64 game.
+  cat > "$WYPAS_SMOKE_BASH_ENV" <<'SH'
+exec() {
+  if [[ ${1##*/} == wypas-client ]]; then
+    unset BASH_ENV
+    DYLD_INSERT_LIBRARIES="$WYPAS_SMOKE_OPENGL" builtin exec "$@"
+  fi
+  builtin exec "$@"
+}
+SH
 fi
 mount="$scratch/mount"
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$image"

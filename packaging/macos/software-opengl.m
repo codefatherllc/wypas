@@ -34,6 +34,7 @@ __attribute__((constructor)) static void selectSoftwareRenderer(void)
     if (strcmp(getprogname(), "wypas-client") != 0)
         return;
 
+    unsetenv("DYLD_INSERT_LIBRARIES");
     Method method = class_getInstanceMethod(NSOpenGLPixelFormat.class, @selector(initWithAttributes:));
     systemPixelFormat = (PixelFormatInit)method_setImplementation(method, (IMP)softwarePixelFormat);
 }

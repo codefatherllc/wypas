@@ -26,7 +26,7 @@ Each release also includes portable archives and `checksums.txt`. Extract the wh
 
 1. Build the production desktop bundles in the framework's `staging-desktop.yml` workflow. Use the same `release_version` on all three platforms.
 2. Open **Actions → Package & Release → Run workflow** and enter `tag` and `framework_run`. Enter `windows_run`, `macos_run`, or `linux_run` to select an individual production build for that platform. For a rehearsal, `source_url` can point to an HTTPS directory with the original archives and checksum lists. Explicit platform run IDs take precedence over that URL. To rehearse selected platforms, supply only their run IDs and leave both common sources blank. Each bundle must match the requested tag.
-3. Run with `publish` off to build the installers, check their startup, and download the run artifacts. Run from `main` with `publish` on and private framework run IDs to publish. After all three platform checks pass, the release job uploads the installers, portable archives, and SHA-256 list to a draft, verifies the assets, and publishes it. Turn on `prerelease` to keep the current latest release.
+3. Run with `publish` off to build the installers, check their startup, and download the run artifacts. If a built installer fails its start check, the run keeps it in an `unverified-client-installers-*` artifact for diagnosis. Run from `main` with `publish` on and private framework run IDs to publish. After all three platform checks pass, the release job uploads the installers, portable archives, and SHA-256 list to a draft, verifies the assets, and publishes it. Turn on `prerelease` to keep the current latest release.
 
 ### Package a bundle locally
 

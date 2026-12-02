@@ -65,8 +65,10 @@ def smoke(platform, target, scratch):
         command = [str(contents / "MacOS" / executable)]
         env["CFFIXED_USER_HOME"] = str(profile)
         if software_opengl := env.get("WYPAS_SMOKE_OPENGL"):
-            env["DYLD_INSERT_LIBRARIES"] = software_opengl
-            env["BASH_ENV"] = env.pop("WYPAS_SMOKE_BASH_ENV")
+            if executable == "wypas-client":
+                env["DYLD_INSERT_LIBRARIES"] = software_opengl
+            else:
+                env["BASH_ENV"] = env.pop("WYPAS_SMOKE_BASH_ENV")
     if platform == "windows":
         # Preserve the arguments exactly as recorded in the installed .lnk.
         command = f'"{target}" {env.pop("WYPAS_SHORTCUT_ARGS")}'

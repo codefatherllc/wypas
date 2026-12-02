@@ -69,16 +69,19 @@ jobs:
           Invoke-SilentSetup $setup ('/CURRENTUSER /DIR="' + $compiler + '"') (Join-Path $env:RUNNER_TEMP 'inno-install.log')
 
       - name: Build Windows installer
+        id: package
         run: |
           $iscc = Join-Path $env:RUNNER_TEMP 'Inno Setup 6.4.3\ISCC.exe'
           ./packaging/windows/package.ps1 -Tag $env:RELEASE_TAG -BundleDirectory input -Iscc $iscc
 
       - name: Install and check shortcuts, startup, and uninstall
+        id: smoke
         run: ./packaging/windows/smoke.ps1 -Installer output/wypas-setup.exe -Scratch (Join-Path $env:RUNNER_TEMP 'wypas-smoke')
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.package.outcome == 'success'
         with:
-          name: client-installers-windows
+          name: ${{ steps.smoke.outcome == 'success' && 'client-installers-windows' || 'unverified-client-installers-windows' }}
           path: |
             output/wypas-setup.exe
             output/wypas-client-windows-x86_64.zip
@@ -104,14 +107,17 @@ jobs:
         run: python3 packaging/bundle.py fetch macos "$RELEASE_TAG" input
 
       - name: Build disk image
+        id: package
         run: packaging/macos/package-dmg.sh "$RELEASE_TAG" input output
 
       - name: Mount disk image and check startup
+        id: smoke
         run: packaging/macos/smoke-dmg.sh output/wypas-setup.dmg "$RUNNER_TEMP/wypas-smoke" --software-opengl
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.package.outcome == 'success'
         with:
-          name: client-installers-macos
+          name: ${{ steps.smoke.outcome == 'success' && 'client-installers-macos' || 'unverified-client-installers-macos' }}
           path: |
             output/wypas-setup.dmg
             output/wypas-client-macos-arm64.zip
@@ -137,9 +143,11 @@ jobs:
         run: python3 packaging/bundle.py fetch linux "$RELEASE_TAG" input
 
       - name: Build AppImage
+        id: package
         run: packaging/linux/package.sh "$RELEASE_TAG" input output
 
       - name: Check AppImage startup with a virtual display
+        id: smoke
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -149,8 +157,9 @@ jobs:
             python3 packaging/smoke.py linux output/wypas.AppImage "$RUNNER_TEMP/wypas-smoke"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.package.outcome == 'success'
         with:
-          name: client-installers-linux
+          name: ${{ steps.smoke.outcome == 'success' && 'client-installers-linux' || 'unverified-client-installers-linux' }}
           path: |
             output/wypas.AppImage
             output/wypas-client-linux-x86_64.tar.gz

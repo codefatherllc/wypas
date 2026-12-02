@@ -45,5 +45,14 @@ class ReleaseAssetsTest(unittest.TestCase):
         gh.assert_not_called()
 
 
+    @patch("release.gh")
+    def test_unverified_installer_artifact_is_refused_before_github_calls(self, gh):
+        windows = self.artifacts / "client-installers-windows"
+        windows.rename(self.artifacts / "unverified-client-installers-windows")
+        with self.assertRaisesRegex(ValueError, "unverified-client-installers-windows"):
+            publish(self.artifacts, self.output)
+        gh.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
