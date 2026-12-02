@@ -13,7 +13,7 @@ import time
 
 
 def startup_messages(log):
-    mounted = re.search(r"^Mounted (?:explicit|bundled) asset root .*", log, re.MULTILINE)
+    mounted = re.search(r"^Mounted (?:explicit asset root|bundle runtime) at .*", log, re.MULTILINE)
     download = re.search(r"^Downloading active appearance release (\S+)", log, re.MULTILINE)
     if not (mounted and download):
         return None
