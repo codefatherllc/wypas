@@ -1,294 +1,177 @@
 name: Package & Release
 
 on:
-  repository_dispatch:
-    # client-release: new client tag — payload carries the tag to package.
-    # assets-release: wypas-assets shipped a new pack — rebuild the installers
-    # of the LATEST existing release so their bundled bootstrap (corelib/
-    # updater/init.lua) isn't stale; the naked binaries are unchanged.
-    types: [client-release, assets-release]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
-        required: true
+        description: Client version, for example v0.4.1
         type: string
+        required: true
+      framework_run:
+        description: Production staging-desktop.yml run ID in wypas-framework
+        type: string
+      windows_run:
+        description: Override the framework run ID for Windows
+        type: string
+      macos_run:
+        description: Override the framework run ID for macOS
+        type: string
+      linux_run:
+        description: Override the framework run ID for Linux
+        type: string
+      source_url:
+        description: HTTPS bundle base URL for a rehearsal
+        type: string
+      publish:
+        description: Publish a GitHub Release after all three installer checks pass
+        type: boolean
+        default: false
+      prerelease:
+        description: Publish as a prerelease and leave the latest release link alone
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 env:
-  GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+  RELEASE_TAG: ${{ inputs.tag }}
+  FRAMEWORK_RUN: ${{ inputs.framework_run }}
+  SOURCE_URL: ${{ inputs.source_url }}
+  PUBLISH: ${{ inputs.publish }}
 
 jobs:
   windows:
     runs-on: windows-2022
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          # Don't persist GITHUB_TOKEN as http.extraheader — it overrides the
-          # PAT embedded in the wypas-assets clone/ls-remote URLs below and
-          # 404s the private repo (GITHUB_TOKEN is scoped to this repo only).
           persist-credentials: false
 
-      - name: Resolve tag
-        id: tag
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            if [ "${{ github.event.action }}" = "assets-release" ]; then
-              # pack refresh: rebuild the installers of the newest release
-              TAG=$(gh api repos/codefatherllc/wypas/releases/latest -q .tag_name)
-              test -n "$TAG" || { echo "ERROR: no latest release to rebuild"; exit 1; }
-              echo "value=$TAG" >> "$GITHUB_OUTPUT"
-            else
-              echo "value=${{ github.event.client_payload.tag }}" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "value=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Download naked binary from release
-        shell: bash
-        run: |
-          mkdir -p dist
-          gh release download "${{ steps.tag.outputs.value }}" \
-            --repo codefatherllc/wypas \
-            --pattern "wypas-windows.exe" \
-            --dir dist/
-          mv dist/wypas-windows.exe dist/wypas.exe
-
-      - name: Clone game pack
-        shell: bash
-        run: |
-          # Pin to the latest wypas-assets tag — assets main moves independently
-          # of client releases and an untagged mid-development pack must not ship.
-          # Sort on a v-prefix-normalized key so "1.0" and "v1.0.1" compare as
-          # versions, not strings.
-          # dispatched assets_tag wins (assets-release payload) — re-resolving
-          # "newest" here raced a second tag landing mid-run; the fallback stays
-          # for client-release/manual runs
-          ASSETS_TAG='${{ github.event.client_payload.assets_tag }}'
-          [ -n "$ASSETS_TAG" ] || ASSETS_TAG=$(git ls-remote --tags --refs \
-            https://x-access-token:${GH_TOKEN}@github.com/codefatherllc/wypas-assets.git \
-            | awk -F/ '{t=$NF; n=t; sub(/^v/, "", n); print n" "t}' \
-            | sort -V -k1,1 | tail -1 | cut -d' ' -f2)
-          test -n "$ASSETS_TAG" || { echo "ERROR: no assets tag (payload or ls-remote)"; exit 1; }
-          echo "Using wypas-assets tag: $ASSETS_TAG"
-          # Thin bundle: only root Tibia.dat/.spr are LFS and neither ships in
-          # the bootstrap — skip smudge so the clone stays small.
-          GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch "$ASSETS_TAG" \
-            https://x-access-token:${GH_TOKEN}@github.com/codefatherllc/wypas-assets.git ../assets
-
-      # Same thin-bundle flow as the DMG/AppImage: stage the bootstrap set,
-      # render prod init.lua (updater ON), ENC3-encrypt in place with the
-      # release binary — with the same seed tripwire. Replaces the install-time
-      # download loop (AV behavior blockers killed it as a dropper pattern).
-      - name: Stage + encrypt bootstrap
-        shell: bash
+      - name: Fetch Windows bundle
         env:
-          ASSET_ENCRYPTION_SEED: ${{ secrets.ASSET_ENCRYPTION_SEED }}
-        run: |
-          chmod +x packaging/windows/stage-bootstrap.sh
-          ./packaging/windows/stage-bootstrap.sh dist/wypas.exe ../assets packaging/windows/bootstrap
+          GH_TOKEN: ${{ (inputs.windows_run != '' || inputs.source_url == '') && secrets.RELEASE_TOKEN || '' }}
+          PLATFORM_RUN: ${{ inputs.windows_run }}
+        run: python packaging/bundle.py fetch windows $env:RELEASE_TAG input
 
-      - name: Build installer with Inno Setup
-        shell: cmd
+      - name: Install Inno Setup 6.4.3
         run: |
-          "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" ^
-            /DAppVersion=${{ steps.tag.outputs.value }} ^
-            packaging\windows\setup.iss
+          . ./packaging/windows/ci-tools.ps1
+          $setup = Join-Path $env:RUNNER_TEMP 'inno-setup-6.4.3.exe'
+          $compiler = Join-Path $env:RUNNER_TEMP 'Inno Setup 6.4.3'
+          Get-VerifiedDownload 'https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe' $setup 'f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b'
+          Invoke-SilentSetup $setup ('/CURRENTUSER /DIR="' + $compiler + '"') (Join-Path $env:RUNNER_TEMP 'inno-install.log')
 
-      - name: Upload installer to release
-        shell: bash
+      - name: Build Windows installer
         run: |
-          gh release upload "${{ steps.tag.outputs.value }}" \
-            output/wypas-setup.exe \
-            --repo codefatherllc/wypas \
-            --clobber
+          $iscc = Join-Path $env:RUNNER_TEMP 'Inno Setup 6.4.3\ISCC.exe'
+          ./packaging/windows/package.ps1 -Tag $env:RELEASE_TAG -BundleDirectory input -Iscc $iscc
 
-  linux:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
+      - name: Install and check shortcuts, startup, and uninstall
+        run: ./packaging/windows/smoke.ps1 -Installer output/wypas-setup.exe -Scratch (Join-Path $env:RUNNER_TEMP 'wypas-smoke')
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # Don't persist GITHUB_TOKEN as http.extraheader — it overrides the
-          # PAT embedded in the wypas-assets clone/ls-remote URLs below and
-          # 404s the private repo (GITHUB_TOKEN is scoped to this repo only).
-          persist-credentials: false
-
-      - name: Resolve tag
-        id: tag
-        run: |
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            if [ "${{ github.event.action }}" = "assets-release" ]; then
-              # pack refresh: rebuild the installers of the newest release
-              TAG=$(gh api repos/codefatherllc/wypas/releases/latest -q .tag_name)
-              test -n "$TAG" || { echo "ERROR: no latest release to rebuild"; exit 1; }
-              echo "value=$TAG" >> "$GITHUB_OUTPUT"
-            else
-              echo "value=${{ github.event.client_payload.tag }}" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "value=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Download naked binary from release
-        id: download
-        run: |
-          mkdir -p binaries
-          if gh release download "${{ steps.tag.outputs.value }}" \
-            --repo codefatherllc/wypas \
-            --pattern "wypas-linux" \
-            --dir binaries/ 2>/dev/null; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::wypas-linux not found, skipping Linux packaging"
-            echo "found=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Clone game pack
-        if: steps.download.outputs.found == 'true'
-        run: |
-          # Pin to the latest wypas-assets tag — assets main moves independently
-          # of client releases and an untagged mid-development pack must not ship.
-          # Sort on a v-prefix-normalized key so "1.0" and "v1.0.1" compare as
-          # versions, not strings.
-          # dispatched assets_tag wins (assets-release payload) — re-resolving
-          # "newest" here raced a second tag landing mid-run; the fallback stays
-          # for client-release/manual runs
-          ASSETS_TAG='${{ github.event.client_payload.assets_tag }}'
-          [ -n "$ASSETS_TAG" ] || ASSETS_TAG=$(git ls-remote --tags --refs \
-            https://x-access-token:${GH_TOKEN}@github.com/codefatherllc/wypas-assets.git \
-            | awk -F/ '{t=$NF; n=t; sub(/^v/, "", n); print n" "t}' \
-            | sort -V -k1,1 | tail -1 | cut -d' ' -f2)
-          test -n "$ASSETS_TAG" || { echo "ERROR: no assets tag (payload or ls-remote)"; exit 1; }
-          echo "Using wypas-assets tag: $ASSETS_TAG"
-          git clone --depth 1 --branch "$ASSETS_TAG" \
-            https://x-access-token:${GH_TOKEN}@github.com/codefatherllc/wypas-assets.git /tmp/assets
-
-      - name: Install appimagetool
-        if: steps.download.outputs.found == 'true'
-        run: |
-          sudo apt-get update && sudo apt-get install -y libfuse2
-          curl -fsSL -o /usr/local/bin/appimagetool \
-            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-          chmod +x /usr/local/bin/appimagetool
-
-      # package.sh mirrors the DMG flow: renders init.lua (updater ON), bundles
-      # the bootstrap set next to the binary, and ENC3-encrypts it in place
-      # using wypas-linux itself — with the same seed tripwire as macOS.
-      - name: Package AppImage
-        if: steps.download.outputs.found == 'true'
-        env:
-          ASSET_ENCRYPTION_SEED: ${{ secrets.ASSET_ENCRYPTION_SEED }}
-        run: |
-          chmod +x packaging/linux/package.sh
-          ./packaging/linux/package.sh \
-            binaries/wypas-linux \
-            "${{ steps.tag.outputs.value }}" \
-            output \
-            /tmp/assets
-
-      - name: Upload to release
-        if: steps.download.outputs.found == 'true'
-        run: |
-          gh release upload "${{ steps.tag.outputs.value }}" \
-            output/wypas.AppImage \
-            --repo codefatherllc/wypas \
-            --clobber
+          name: client-installers-windows
+          path: |
+            output/wypas-setup.exe
+            output/wypas-client-windows-x86_64.zip
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          # Don't persist GITHUB_TOKEN as http.extraheader — it overrides the
-          # PAT embedded in the wypas-assets clone/ls-remote URLs below and
-          # 404s the private repo (GITHUB_TOKEN is scoped to this repo only).
           persist-credentials: false
 
-      - name: Resolve tag
-        id: tag
-        run: |
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            if [ "${{ github.event.action }}" = "assets-release" ]; then
-              # pack refresh: rebuild the installers of the newest release
-              TAG=$(gh api repos/codefatherllc/wypas/releases/latest -q .tag_name)
-              test -n "$TAG" || { echo "ERROR: no latest release to rebuild"; exit 1; }
-              echo "value=$TAG" >> "$GITHUB_OUTPUT"
-            else
-              echo "value=${{ github.event.client_payload.tag }}" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "value=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Download naked binary from release
-        run: |
-          mkdir -p binaries
-          gh release download "${{ steps.tag.outputs.value }}" \
-            --repo codefatherllc/wypas \
-            --pattern "wypas-macos" \
-            --dir binaries/
-
-      - name: Clone game pack
-        run: |
-          # Pin to the latest wypas-assets tag — assets main moves independently
-          # of client releases and an untagged mid-development pack must not ship.
-          # Sort on a v-prefix-normalized key so "1.0" and "v1.0.1" compare as
-          # versions, not strings.
-          # dispatched assets_tag wins (assets-release payload) — re-resolving
-          # "newest" here raced a second tag landing mid-run; the fallback stays
-          # for client-release/manual runs
-          ASSETS_TAG='${{ github.event.client_payload.assets_tag }}'
-          [ -n "$ASSETS_TAG" ] || ASSETS_TAG=$(git ls-remote --tags --refs \
-            https://x-access-token:${GH_TOKEN}@github.com/codefatherllc/wypas-assets.git \
-            | awk -F/ '{t=$NF; n=t; sub(/^v/, "", n); print n" "t}' \
-            | sort -V -k1,1 | tail -1 | cut -d' ' -f2)
-          test -n "$ASSETS_TAG" || { echo "ERROR: no assets tag (payload or ls-remote)"; exit 1; }
-          echo "Using wypas-assets tag: $ASSETS_TAG"
-          git clone --depth 1 --branch "$ASSETS_TAG" \
-            https://x-access-token:${GH_TOKEN}@github.com/codefatherllc/wypas-assets.git /tmp/assets
-          # ensure LFS blobs (Tibia.spr/.dat) are real files, not pointers
-          git -C /tmp/assets lfs pull
-          test "$(wc -c < /tmp/assets/Tibia.spr)" -gt 1000000 || { echo "Tibia.spr is an LFS pointer, not the blob"; exit 1; }
-
-      # Since the client's vcpkg switch (after v0.3.14) wypas-macos is static
-      # apart from OS frameworks: dylibbundler finds nothing to bundle and no
-      # Homebrew runtime deps are needed. Older tags still link Homebrew
-      # dylibs, and they are needed twice over there: the binary cannot start
-      # (so --encrypt aborts) without them, and dylibbundler has to find them
-      # to copy them into the .app. Keep the conditional until no pre-static
-      # tag can be repackaged.
-      - name: Install dependencies
-        run: |
-          brew install dylibbundler
-          if otool -L binaries/wypas-macos | grep -q '/opt/homebrew/'; then
-            echo "pre-static binary (Homebrew-linked) - installing runtime deps"
-            brew install luajit physfs libzip openssl@3 \
-              glfw openal-soft libogg libvorbis boost zlib bzip2 \
-              freetype harfbuzz utf8proc fribidi
-          fi
-
-      # package-dmg.sh renders init.lua from the pack template with prod values
-      # (updater ON), then encrypts the staged Contents/Resources in place using
-      # this same wypas-macos binary as the encrypt tool. That binary MUST be built
-      # WITH_ENCRYPTION (the seed is compiled in) or the script fails the build via
-      # its ENC3 tripwire rather than shipping a plaintext .app. ASSET_ENCRYPTION_SEED
-      # lets the script recover and verify the seed the binary used (rejects a lenient
-      # seed-0 or wrong-seed binary); it is masked in logs and never printed.
-      - name: Package DMG (render prod init.lua + encrypt pack)
+      - name: Fetch macOS bundle
         env:
-          ASSET_ENCRYPTION_SEED: ${{ secrets.ASSET_ENCRYPTION_SEED }}
-        run: |
-          chmod +x packaging/macos/package-dmg.sh
-          ./packaging/macos/package-dmg.sh \
-            binaries/wypas-macos \
-            "${{ steps.tag.outputs.value }}" \
-            output \
-            /tmp/assets
+          GH_TOKEN: ${{ (inputs.macos_run != '' || inputs.source_url == '') && secrets.RELEASE_TOKEN || '' }}
+          PLATFORM_RUN: ${{ inputs.macos_run }}
+        run: python3 packaging/bundle.py fetch macos "$RELEASE_TAG" input
 
-      - name: Upload to release
+      - name: Build disk image
+        run: packaging/macos/package-dmg.sh "$RELEASE_TAG" input output
+
+      - name: Mount disk image and check startup
+        run: packaging/macos/smoke-dmg.sh output/wypas-setup.dmg "$RUNNER_TEMP/wypas-smoke"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-installers-macos
+          path: |
+            output/wypas-setup.dmg
+            output/wypas-client-macos-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Fetch Linux bundle
+        env:
+          GH_TOKEN: ${{ (inputs.linux_run != '' || inputs.source_url == '') && secrets.RELEASE_TOKEN || '' }}
+          PLATFORM_RUN: ${{ inputs.linux_run }}
+        run: python3 packaging/bundle.py fetch linux "$RELEASE_TAG" input
+
+      - name: Build AppImage
+        run: packaging/linux/package.sh "$RELEASE_TAG" input output
+
+      - name: Check AppImage startup with a virtual display
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
         run: |
-          gh release upload "${{ steps.tag.outputs.value }}" \
-            output/wypas-setup.dmg \
-            --repo codefatherllc/wypas \
-            --clobber
+          xvfb-run -a -s '-screen 0 1280x720x24' \
+            python3 packaging/smoke.py linux output/wypas.AppImage "$RUNNER_TEMP/wypas-smoke"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-installers-linux
+          path: |
+            output/wypas.AppImage
+            output/wypas-client-linux-x86_64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  release:
+    if: inputs.publish
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    concurrency:
+      group: publish-client-${{ inputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: client-installers-*
+          path: artifacts
+
+      - name: Check approved release asset names
+        run: python3 -B -m unittest discover -s packaging -p test_release.py
+
+      - name: Publish verified client release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: python3 packaging/release.py

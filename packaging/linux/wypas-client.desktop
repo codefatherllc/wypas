@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Wypas Client
+Exec=wypas-client
+Icon=wypas
+Terminal=false
+Categories=Game;

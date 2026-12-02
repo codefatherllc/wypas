@@ -1,74 +1,43 @@
 # Wypas
 
-Open-source 2D isometric MMORPG platform — play in your browser or download the native client.
+Wypas is an open-source 2D isometric MMORPG platform. The game server handles combat, quests,
+housing, guilds, and a player-driven economy. Play in a browser with the WebAssembly client or
+install the desktop client. [Play Wypas](https://wypas.eu/)
 
-## What is Wypas?
+## Desktop downloads
 
-Wypas is an open-source MMORPG platform built on protocol 9.63 — the golden era of 2D isometric MMORPGs. It faithfully recreates the depth and charm of classic online worlds while running on modern infrastructure. The game server handles real-time world simulation including creature AI, player combat, quests, housing, guilds, and a player-driven economy.
+| Platform | Download | Requirements |
+| --- | --- | --- |
+| Windows | [Windows installer](https://github.com/codefatherllc/wypas/releases/latest/download/wypas-setup.exe) | 64-bit Windows 10 or 11, OpenGL 2.1 or later |
+| macOS | [macOS disk image](https://github.com/codefatherllc/wypas/releases/latest/download/wypas-setup.dmg) | Apple silicon, macOS 13.3 or later |
+| Linux | [Linux AppImage](https://github.com/codefatherllc/wypas/releases/latest/download/wypas.AppImage) | x86-64 Ubuntu 22.04 or newer or equivalent (glibc 2.35 or later), X11 or XWayland, OpenGL 2.1 or later |
 
-Players can jump in instantly through any modern browser thanks to a WebAssembly client that runs the same C++ engine as the native desktop version. No downloads, no plugins — just open a tab and play. Native clients with automatic updates are available for macOS and Windows.
+On first launch, the client downloads the appearance data for the game. Keep the client open and connected to the internet until the download finishes. Download the latest installer when a new version is available.
 
-The web application includes collaborative map editing with AI-assisted procedural content generation. Creators can build and modify the game world in real-time, while AI tools generate dungeons and terrain using patterns learned from hand-crafted maps.
+1. **Windows.** Run the installer for your Windows account and open **Wypas Client** from the Start menu or desktop. The installer is unsigned. If SmartScreen shows an unrecognized app warning, verify that you downloaded it from the official release above before choosing **More info → Run anyway** if available. [Microsoft SmartScreen help](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+2. **macOS.** Open the disk image, drag **Wypas Client** to **Applications**, eject the image, and open the installed app. The app is ad-hoc signed and lacks Apple notarization. If Gatekeeper blocks it, verify the download, then use **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple Gatekeeper help](https://support.apple.com/en-us/102445)
+3. **Linux.** In the download directory, run `chmod +x wypas.AppImage`, then `./wypas.AppImage`. If mounting via FUSE is unavailable, run `./wypas.AppImage --appimage-extract-and-run`. The AppImage runtime has its FUSE library built in. [AppImage runtime documentation](https://github.com/AppImage/type2-runtime/blob/20251108/README.md)
 
-## Play
+The classic client (v0.3.22 and older) has been retired. It displays a retirement notice and cannot enter the game. The Windows installer places **Wypas Client** beside any classic installation and leaves its player data in place.
 
-### Browser
+Each release also includes portable archives and `checksums.txt`. Extract the whole archive before starting the portable client. Use `launch.cmd` on Windows, **Wypas Client.app** on macOS, or `launch` on Linux.
 
-Visit the website — no download required. Works in Chrome, Firefox, Safari, and Edge.
+## Make a release
 
-### Native Client
+1. Build the production desktop bundles in the framework's `staging-desktop.yml` workflow. Use the same `release_version` on all three platforms.
+2. Open **Actions → Package & Release → Run workflow** and enter `tag` and `framework_run`. Enter `windows_run`, `macos_run`, or `linux_run` to select an individual production build for that platform. For a rehearsal, `source_url` can point to an HTTPS directory with the original archives and checksum lists. Explicit platform run IDs take precedence over that URL.
+3. Run with `publish` off to build the installers, check their startup, and download the run artifacts. Run from `main` with `publish` on and private framework run IDs to publish. After all three platform checks pass, the release job uploads the installers, portable archives, and SHA-256 list to a draft, verifies the assets, and publishes it. Turn on `prerelease` to keep the current latest release.
 
-Download from the [Releases](https://github.com/codefatherllc/wypas/releases) page:
+### Package a bundle locally
 
-| Platform | Download | Install |
-|----------|----------|---------|
-| macOS | [DMG](https://github.com/codefatherllc/wypas/releases/latest/download/wypas-setup.dmg) | Open DMG, drag Wypas to Applications |
-| Windows | [Installer](https://github.com/codefatherllc/wypas/releases/latest/download/wypas-setup.exe) | Run the installer |
-| Linux | [AppImage](https://github.com/codefatherllc/wypas/releases/latest/download/wypas.AppImage) | `chmod +x wypas.AppImage && ./wypas.AppImage` |
+Put the original archive and its platform's `SHA256SUMS-*` file in the current directory. Each command writes the installer and portable archive to `output` by default.
 
-The native client updates itself automatically.
-
-## Components
-
-| Component | Language | Description |
-|-----------|----------|-------------|
-| **Game Server** | C++ 17 | Real-time world simulation — creatures, combat, quests, economy |
-| **Game Client** | C++ / WASM | Native desktop (macOS, Windows) + browser via WebAssembly |
-| **Auth** | Go | Account management, login, JWT tokens |
-| **API** | Go | REST endpoints + WebSocket hub (online count, live activity) |
-| **Web App** | Vue 3 / TS | Frontend SPA — accounts, highscores, community, map editor |
-| **Creator** | Go | Map editing backend with real-time collaboration via WebSocket |
-| **Brain** | Go + ONNX | Procedural map generation — dungeons and terrain from learned patterns |
-| **Graphics** | Rust (GPU) | Sprite filtering and visual effects via Metal/Vulkan |
-| **Core** | C++ 17 | Shared pathfinding, tile logic, map validation |
-| **Shared Lib** | Go | Common packages — auth, database, sprites, taxonomy |
-
-## Deployment
-
-Hybrid Docker + native architecture. Go services run in Docker (linux/arm64+amd64). Server, brain, and graphics run natively on macOS for Metal GPU access. Orchestrated by [wypas-proxy](https://github.com/codefatherllc/wypas-infra).
-
-```bash
-# Local dev (Docker + Make + Git)
-git clone git@github.com:codefatherllc/wypas-infra.git && cd wypas-proxy
-make login && make dev
-
-# Production
-make prod  # Docker services + native processes + launchd
-```
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| Game Server | C++ 17 |
-| Game Client | C++ 17 / Emscripten (WebAssembly) |
-| Backend Services | Go |
-| Frontend | Vue 3 / TypeScript |
-| Sprite Processing | Rust (wgpu / Metal) |
-| AI / ML | PyTorch (training) → ONNX Runtime (inference) |
-| Database | MariaDB |
-| Deployment | Docker + Envoy + native (macOS) |
+| Platform | Tools | Command |
+| --- | --- | --- |
+| Windows | PowerShell 7, Python 3, Inno Setup 6 | `pwsh -File <repo>/packaging/windows/package.ps1 -Tag v0.4.1` |
+| macOS | Python 3, `codesign`, `hdiutil` | `<repo>/packaging/macos/package-dmg.sh v0.4.1` |
+| Linux | x86-64 or arm64 Linux, Python 3 with tar extraction filters, curl | `<repo>/packaging/linux/package.sh v0.4.1` |
 
 ## License
 
-Each component is licensed independently — see individual repository LICENSE files.
+Each component is licensed independently. See the license in the component repository.

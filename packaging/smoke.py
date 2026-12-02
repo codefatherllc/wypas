@@ -1,0 +1,110 @@
+"""Start the installer entry point with a fresh profile and check client startup."""
+
+import argparse
+import contextlib
+import os
+from pathlib import Path
+import plistlib
+import re
+import signal
+import subprocess
+import sys
+import time
+
+
+def startup_messages(log):
+    mounted = re.search(r"^Mounted (?:explicit|bundled) asset root .*", log, re.MULTILINE)
+    download = re.search(r"^Downloading active appearance release (\S+)", log, re.MULTILINE)
+    if not (mounted and download):
+        return None
+    release = re.escape(download[1])
+    activated = re.search(rf"^Activated cached appearance release '{release}' namespace \d+",
+                          log, re.MULTILINE)
+    using = re.search(rf"^Using pre-activated appearance release {release} namespace \d+",
+                      log, re.MULTILINE)
+    if activated and using and mounted.start() < download.start() < activated.start() < using.start():
+        return [message[0] for message in (mounted, download, activated, using)]
+    return None
+
+
+def wait_for_start(process, log_path):
+    deadline = time.monotonic() + 300
+    stable_at = None
+    while True:
+        log = log_path.read_text(encoding="utf-8", errors="replace")
+        if "FATAL ERROR" in log:
+            raise RuntimeError("The client logged FATAL ERROR")
+        if process.poll() is not None:
+            raise RuntimeError(f"The client exited with status {process.returncode}")
+        now = time.monotonic()
+        if stable_at is not None:
+            if now >= stable_at:
+                print("Client remained running for 20 seconds after activation")
+                return
+        elif now >= deadline:
+            raise RuntimeError("Client startup did not complete within five minutes")
+        elif messages := startup_messages(log):
+            print("\n".join(messages), flush=True)
+            stable_at = now + 20
+        time.sleep(1)
+
+
+def smoke(platform, target, scratch):
+    scratch.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    profile = scratch / "profile"
+    profile.mkdir()
+    cwd = scratch
+    command = [str(target)]
+    if platform == "macos":
+        # Finder starts the executable declared in Info.plist without arguments.
+        contents = target / "Contents"
+        with (contents / "Info.plist").open("rb") as stream:
+            executable = plistlib.load(stream)["CFBundleExecutable"]
+        command = [str(contents / "MacOS" / executable)]
+        env["CFFIXED_USER_HOME"] = str(profile)
+    if platform == "windows":
+        # Preserve the arguments exactly as recorded in the installed .lnk.
+        command = f'"{target}" {env.pop("WYPAS_SHORTCUT_ARGS")}'
+        cwd = Path(env.pop("WYPAS_SHORTCUT_CWD"))
+        for key in ("APPDATA", "LOCALAPPDATA"):
+            directory = profile / key
+            directory.mkdir()
+            env[key] = str(directory)
+    else:
+        env["HOME"] = str(profile)
+        env["XDG_CACHE_HOME"] = str(profile / ".cache")
+        env["XDG_CONFIG_HOME"] = str(profile / ".config")
+        env["XDG_DATA_HOME"] = str(profile / ".local" / "share")
+
+    log_path = scratch / "client.log"
+    with log_path.open("wb") as log:
+        process = subprocess.Popen(
+            command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=platform != "windows",
+        )
+        try:
+            wait_for_start(process, log_path)
+        except RuntimeError:
+            print(log_path.read_text(encoding="utf-8", errors="replace")[-12000:], file=sys.stderr)
+            raise
+        finally:
+            if platform == "windows":
+                process.kill()
+            else:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("platform", choices=("windows", "macos", "linux"))
+    parser.add_argument("target", type=Path)
+    parser.add_argument("scratch", type=Path)
+    args = parser.parse_args()
+    smoke(args.platform, args.target.resolve(strict=True), args.scratch.resolve())
+
+
+if __name__ == "__main__":
+    main()
