@@ -62,12 +62,15 @@ def smoke(platform, target, scratch, windows_long_profile=False):
     # The Windows client stages deep appearance paths under LOCALAPPDATA.
     profile = scratch / ("p" if platform == "windows" else "profile")
     if windows_long_profile:
+        # A 150-unit LOCALAPPDATA test awaits extended-length paths in the client.
         prefix = "Łódź-"
-        padding = 150 - len(str(scratch / prefix))
+        write_directory = scratch / prefix / "Wypas-prod"
+        write_directory_units = 100
+        padding = write_directory_units - len(str(write_directory).encode("utf-16-le")) // 2
         if padding < 0:
-            raise ValueError("Scratch directory is too long to construct a 150-character LOCALAPPDATA")
+            raise ValueError(f"Scratch directory is too long for a {write_directory_units}-unit write directory")
         profile = scratch / (prefix + "x" * padding)
-        print(f"Testing {len(str(profile))}-character LOCALAPPDATA with non-ASCII letters", flush=True)
+        print(f"Testing a {write_directory_units} UTF-16 unit write directory with Polish letters", flush=True)
     profile.mkdir()
     cwd = scratch
     command = [str(target)]

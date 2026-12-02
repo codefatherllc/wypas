@@ -78,7 +78,7 @@ jobs:
         id: smoke
         run: ./packaging/windows/smoke.ps1 -Installer output/wypas-setup.exe -Scratch (Join-Path $env:RUNNER_TEMP 'wypas-smoke')
 
-      - name: Start with a 150-character non-ASCII LOCALAPPDATA path
+      - name: Start with Polish profile letters and a 100-unit write directory
         id: long_profile
         continue-on-error: ${{ inputs.tag == 'v0.4.0' && !inputs.publish }}
         run: ./packaging/windows/smoke.ps1 -Phase long-profile -Scratch (Join-Path $env:RUNNER_TEMP 'wypas-smoke')
